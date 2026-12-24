@@ -62,9 +62,14 @@ export async function openDatabase(file: string, create = false) {
   return db;
 }
 
-function upsert<T extends Candle | FundingRate>(db: Database, table: string, columns: (keyof T)[], rows: T[]) {
-  const statement = db.prepare(`INSERT OR REPLACE INTO ${table} (${columns.join(',')})
-    VALUES (${columns.map(() => '?').join(',')})`);
+function upsert<T extends Candle | FundingRate>(
+  db: Database, table: string, keys: (keyof T & string)[], fields: (keyof T & string)[], rows: T[],
+) {
+  const columns = [...keys, ...fields];
+  const assignments = fields.map(field => field + '=excluded.' + field).join(',');
+  const statement = db.prepare(`INSERT INTO ${table} (${columns.join(',')})
+    VALUES (${columns.map(() => '?').join(',')})
+    ON CONFLICT (${keys.join(',')}) DO UPDATE SET ${assignments}`);
   try {
     for (const row of rows) statement.run(columns.map(key => row[key] as SqlValue ?? null));
   } finally {
@@ -79,9 +84,9 @@ export async function save(file: string, candles: Candle[], funding: FundingRate
     try {
       db.run('BEGIN');
       db.run(schema);
-      upsert(db, 'candles', ['exchange','market','symbol','interval','openTimeMs','openTimeIso',
+      upsert(db, 'candles', ['exchange','market','symbol','interval','openTimeMs'], ['openTimeIso',
         'open','high','low','close','volume','quoteVolume'], candles);
-      upsert(db, 'funding_rates', ['exchange','symbol','fundingTimeMs','fundingTimeIso',
+      upsert(db, 'funding_rates', ['exchange','symbol','fundingTimeMs'], ['fundingTimeIso',
         'fundingRate','fundingIntervalHours','markPrice'], funding);
       db.run('COMMIT');
       const temp = join(dirname(file), '.ohlcv-' + randomUUID());
@@ -140,10 +145,10 @@ export async function summarize(file: string) {
   try {
     db.run('PRAGMA query_only=ON');
     const tables = select(db, "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").map(r => r.name);
-    const series = [];
+    let series: Record<string, SqlValue>[] = [];
     const gaps = [];
     if (tables.includes('candles')) {
-      series.push(...select(db, `SELECT 'candles' AS dataset, exchange, market, symbol, interval, count(*) AS count,
+      series = series.concat(select(db, `SELECT 'candles' AS dataset, exchange, market, symbol, interval, count(*) AS count,
         min(openTimeMs) AS minTimeMs, max(openTimeMs) AS maxTimeMs FROM candles GROUP BY exchange,market,symbol,interval`));
       const stmt = db.prepare(`SELECT exchange,market,symbol,interval,openTimeMs,
         lag(openTimeMs) OVER (PARTITION BY exchange,market,symbol,interval ORDER BY openTimeMs) AS previous FROM candles`);
@@ -161,10 +166,22 @@ export async function summarize(file: string) {
       }
     }
     if (tables.includes('funding_rates'))
-      series.push(...select(db, `SELECT 'funding_rates' AS dataset, exchange, 'perp' AS market, symbol, NULL AS interval,
+      series = series.concat(select(db, `SELECT 'funding_rates' AS dataset, exchange, 'perp' AS market, symbol, NULL AS interval,
         count(*) AS count, min(fundingTimeMs) AS minTimeMs, max(fundingTimeMs) AS maxTimeMs
         FROM funding_rates GROUP BY exchange,symbol`));
-    return { tables, series, gaps };
+    const counts: Record<string, number> = {};
+    for (const table of ['candles', 'funding_rates']) {
+      if (tables.includes(table)) counts[table] = 0;
+    }
+    let minTimeMs: number | null = null;
+    let maxTimeMs: number | null = null;
+    for (const row of series) {
+      counts[String(row.dataset)] += Number(row.count);
+      const first = Number(row.minTimeMs), last = Number(row.maxTimeMs);
+      minTimeMs = Math.min(minTimeMs ?? first, first);
+      maxTimeMs = Math.max(maxTimeMs ?? last, last);
+    }
+    return { tables, counts, minTimeMs, maxTimeMs, series, gaps };
   } finally {
     db.close();
   }

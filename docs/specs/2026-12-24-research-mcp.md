@@ -16,4 +16,5 @@ Expose keyless spot and linear perpetual candles, perpetual funding, and local S
 - Exercise six strict, annotated tools through real MCP client sessions on both transports. Route actual SDK requests to a loopback fixture for all ten venues and both markets.
 - Verify decimals, stats, paging, repeat exports, query and path restrictions, timeouts, upstream errors, HTTP validation and process shutdown.
 - Typecheck, build, run offline tests and fixture probe, and install and execute a packed tarball in a temporary project. Include an opt-in real public probe. Production APIs are outside this build’s verification scope.
+- Exercise the minimum Node 20 runtime and both termination signals on both transports.
 - Validate GitHub-first client configurations, registry metadata, package contents, and executable permissions.

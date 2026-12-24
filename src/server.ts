@@ -8,7 +8,7 @@ export const identity = { name: 'ohlcv-research-mcp', version: '0.1.0' };
 const time = z.union([z.int().min(0).max(8.64e15), z.iso.date(), z.iso.datetime({ offset: true })]);
 const range = {
   exchange: z.enum(exchanges),
-  symbol: z.string().min(1).max(120).regex(/^[A-Za-z0-9@:_-]+$/).describe('Exchange-native instrument identifier'),
+  symbol: z.string().min(1).max(120).regex(/^(?!\.{1,2}$)[\p{L}\p{N}@:$._-]+$/u).describe('Exchange-native instrument identifier'),
   start: time.describe('Inclusive ISO date, zoned timestamp, or epoch milliseconds'),
   end: time.describe('Exclusive ISO date, zoned timestamp, or epoch milliseconds'),
   limit: z.int().min(1).max(5000).default(500),
@@ -25,7 +25,19 @@ function result<T extends object>(data: T) {
 
 export function createServer(dbDir: string, timeoutMs: number) {
   const server = new McpServer(identity);
-  const deadline = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  async function withDeadline<T>(request: AbortSignal, work: (signal: AbortSignal) => Promise<T>) {
+    request.throwIfAborted();
+    const controller = new AbortController();
+    const cancel = () => controller.abort(request.reason);
+    request.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(() => controller.abort(new Error('Market data request timed out')), timeoutMs);
+    try {
+      return await work(controller.signal);
+    } finally {
+      clearTimeout(timer);
+      request.removeEventListener('abort', cancel);
+    }
+  }
 
   server.registerTool('list_supported_exchanges', {
     description: 'List exchange SDKs, markets, intervals, native symbol examples and funding capabilities.',
@@ -36,7 +48,7 @@ export function createServer(dbDir: string, timeoutMs: number) {
     description: 'Fetch spot or linear perpetual OHLCV in [start,end), with decimal strings and a gap/duplicate audit.',
     inputSchema: candleInput, annotations: remote,
   }, async (input, extra) => {
-    const { rows, summary } = await fetchCandles(input, deadline(extra.signal));
+    const { rows, summary } = await withDeadline(extra.signal, signal => fetchCandles(input, signal));
     return result({ candles: rows, summary });
   });
 
@@ -44,7 +56,7 @@ export function createServer(dbDir: string, timeoutMs: number) {
     description: 'Fetch perpetual funding observations, rate statistics and simple annualized APR (percent).',
     inputSchema: fundingInput, annotations: remote,
   }, async (input, extra) => {
-    const { rows, summary } = await fetchFunding(input, deadline(extra.signal));
+    const { rows, summary } = await withDeadline(extra.signal, signal => fetchFunding(input, signal));
     return result({ funding: rows, summary });
   });
 
@@ -55,10 +67,12 @@ export function createServer(dbDir: string, timeoutMs: number) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, async (input, extra) => {
     const file = await databasePath(dbDir, input.path);
-    const signal = deadline(extra.signal);
-    const candles = input.candles && await fetchCandles(input.candles, signal);
-    const funding = input.funding && await fetchFunding(input.funding, signal);
-    signal.throwIfAborted();
+    const { candles, funding } = await withDeadline(extra.signal, async signal => {
+      const candles = input.candles && await fetchCandles(input.candles, signal);
+      const funding = input.funding && await fetchFunding(input.funding, signal);
+      signal.throwIfAborted();
+      return { candles, funding };
+    });
     if (await databasePath(dbDir, input.path) !== file) throw new Error('Database path changed');
     await save(file, candles?.rows ?? [], funding?.rows ?? []);
     return result({ path: file, counts: { candles: candles?.rows.length ?? 0, funding: funding?.rows.length ?? 0 },

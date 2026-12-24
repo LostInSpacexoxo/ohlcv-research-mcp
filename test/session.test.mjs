@@ -43,6 +43,7 @@ for (const mode of ['stdio', 'http']) {
     for (const tool of tools) {
       assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
       assert.equal(tool.annotations.readOnlyHint, tool.name !== 'export_to_sqlite');
+      assert.equal(tool.annotations.openWorldHint, ['fetch_candles', 'fetch_funding_history', 'export_to_sqlite'].includes(tool.name));
       await rejects(tool.name, { extra: 'unexpected' });
     }
     const exp = tools.find(t => t.name === 'export_to_sqlite');
@@ -50,8 +51,14 @@ for (const mode of ['stdio', 'http']) {
     assert.equal(exp.annotations.idempotentHint, true);
     assert.equal(exp.inputSchema.properties.candles.additionalProperties, false);
     const { exchanges } = await call(client, 'list_supported_exchanges', {});
-    assert.equal(exchanges.length, 10);
+    assert.deepEqual(Object.fromEntries(exchanges.map(v => [v.exchange, v.package])), {
+      gateio: 'gateio-api', kucoin: 'kucoin-api', coinbase: 'coinbase-api', hyperliquid: '@siebly/hyperliquid-api',
+      kraken: '@siebly/kraken-api', htx: '@siebly/htx-api', binance: 'binance', bybit: 'bybit-api',
+      okx: 'okx-api', bitget: 'bitget-api',
+    });
     for (const venue of exchanges) {
+      assert.deepEqual(venue.intervals, ['1m', '5m', '15m', '1h', '4h', '1d']);
+      assert.deepEqual(venue.markets, ['spot', 'perp']);
       assert.deepEqual(venue.fundingHistory, { spot: false, perp: true });
       for (const market of ['spot', 'perp']) {
         const input = { exchange: venue.exchange, market, symbol: venue.symbols[market], interval: '1m',
@@ -110,6 +117,9 @@ for (const mode of ['stdio', 'http']) {
       funding: { ...funding, symbol: 'UPSTREAM' } });
     const report = await call(client, 'summarize_dataset', { path });
     assert.deepEqual(report.tables, ['candles', 'funding_rates']);
+    assert.deepEqual(report.counts, { candles: 3, funding_rates: 2 });
+    assert.equal(report.minTimeMs, start);
+    assert.equal(report.maxTimeMs, start + 8 * 60 * minute);
     assert.deepEqual(report.series.map(s => s.count), [3, 2]);
     assert.equal(report.series[0].minTimeMs, start);
     assert.equal(report.series[0].maxTimeMs, start + 3 * minute);
@@ -117,6 +127,10 @@ for (const mode of ['stdio', 'http']) {
     const sql = 'WITH prices AS (SELECT open FROM candles) SELECT * FROM prices';
     const rows = await call(client, 'query_sqlite', { path, sql, limit: 2 });
     assert.deepEqual(rows, { columns: ['open'], rows: [[openPrice], [openPrice]], truncated: true });
+    const many = await call(client, 'query_sqlite', { path,
+      sql: 'WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<250) SELECT n FROM seq' });
+    assert.equal(many.rows.length, 200);
+    assert.ok(many.truncated);
     for (const sql of ['INSERT INTO candles DEFAULT VALUES', 'UPDATE candles SET open=1', 'DROP TABLE candles',
       'ALTER TABLE candles RENAME TO x', "ATTACH DATABASE 'x' AS other", 'PRAGMA query_only=0',
       'WITH x AS (SELECT 1) DELETE FROM candles', 'SELECT 1; DELETE FROM candles'])

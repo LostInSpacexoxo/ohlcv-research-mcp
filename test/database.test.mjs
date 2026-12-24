@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { databasePath, save, query } from '../dist/database.js';
+import { databasePath, save, summarize, query } from '../dist/database.js';
 
 test('workspace confines existing and new databases, including symlinks', async t => {
   const temp = await mkdtemp(join(tmpdir(), 'research-db-'));
@@ -16,6 +16,14 @@ test('workspace confines existing and new databases, including symlinks', async 
     await assert.rejects(databasePath(root, path));
   const file = await databasePath(root, 'history.db');
   await save(file, [], []);
+  const empty = await summarize(file);
+  assert.deepEqual(empty.counts, { candles: 0, funding_rates: 0 });
+  assert.equal(empty.minTimeMs, null);
+  const observation = { exchange: 'binance', symbol: 'BTCUSDT', fundingTimeMs: 0,
+    fundingTimeIso: new Date(0).toISOString(), fundingRate: '0.0003' };
+  await save(file, [], [observation]);
+  await save(file, [], [{ ...observation, fundingRate: '0.0004' }]);
+  assert.deepEqual((await query(file, 'SELECT fundingRate FROM funding_rates', 2)).rows, [['0.0004']]);
   const sql = "/* selection */ WITH x AS (SELECT ';' AS value) SELECT * FROM x; -- end";
   assert.deepEqual((await query(file, sql, 1)).rows, [[';']]);
   for (const sql of ['WITH x AS (SELECT 1) DELETE FROM candles', 'SELECT 1; SELECT 2',

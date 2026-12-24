@@ -63,9 +63,12 @@ export async function openDatabase(file, create = false) {
     db.run('PRAGMA trusted_schema=OFF');
     return db;
 }
-function upsert(db, table, columns, rows) {
-    const statement = db.prepare(`INSERT OR REPLACE INTO ${table} (${columns.join(',')})
-    VALUES (${columns.map(() => '?').join(',')})`);
+function upsert(db, table, keys, fields, rows) {
+    const columns = [...keys, ...fields];
+    const assignments = fields.map(field => field + '=excluded.' + field).join(',');
+    const statement = db.prepare(`INSERT INTO ${table} (${columns.join(',')})
+    VALUES (${columns.map(() => '?').join(',')})
+    ON CONFLICT (${keys.join(',')}) DO UPDATE SET ${assignments}`);
     try {
         for (const row of rows)
             statement.run(columns.map(key => row[key] ?? null));
@@ -81,9 +84,9 @@ export async function save(file, candles, funding) {
         try {
             db.run('BEGIN');
             db.run(schema);
-            upsert(db, 'candles', ['exchange', 'market', 'symbol', 'interval', 'openTimeMs', 'openTimeIso',
+            upsert(db, 'candles', ['exchange', 'market', 'symbol', 'interval', 'openTimeMs'], ['openTimeIso',
                 'open', 'high', 'low', 'close', 'volume', 'quoteVolume'], candles);
-            upsert(db, 'funding_rates', ['exchange', 'symbol', 'fundingTimeMs', 'fundingTimeIso',
+            upsert(db, 'funding_rates', ['exchange', 'symbol', 'fundingTimeMs'], ['fundingTimeIso',
                 'fundingRate', 'fundingIntervalHours', 'markPrice'], funding);
             db.run('COMMIT');
             const temp = join(dirname(file), '.ohlcv-' + randomUUID());
@@ -139,10 +142,10 @@ export async function summarize(file) {
     try {
         db.run('PRAGMA query_only=ON');
         const tables = select(db, "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").map(r => r.name);
-        const series = [];
+        let series = [];
         const gaps = [];
         if (tables.includes('candles')) {
-            series.push(...select(db, `SELECT 'candles' AS dataset, exchange, market, symbol, interval, count(*) AS count,
+            series = series.concat(select(db, `SELECT 'candles' AS dataset, exchange, market, symbol, interval, count(*) AS count,
         min(openTimeMs) AS minTimeMs, max(openTimeMs) AS maxTimeMs FROM candles GROUP BY exchange,market,symbol,interval`));
             const stmt = db.prepare(`SELECT exchange,market,symbol,interval,openTimeMs,
         lag(openTimeMs) OVER (PARTITION BY exchange,market,symbol,interval ORDER BY openTimeMs) AS previous FROM candles`);
@@ -163,10 +166,23 @@ export async function summarize(file) {
             }
         }
         if (tables.includes('funding_rates'))
-            series.push(...select(db, `SELECT 'funding_rates' AS dataset, exchange, 'perp' AS market, symbol, NULL AS interval,
+            series = series.concat(select(db, `SELECT 'funding_rates' AS dataset, exchange, 'perp' AS market, symbol, NULL AS interval,
         count(*) AS count, min(fundingTimeMs) AS minTimeMs, max(fundingTimeMs) AS maxTimeMs
         FROM funding_rates GROUP BY exchange,symbol`));
-        return { tables, series, gaps };
+        const counts = {};
+        for (const table of ['candles', 'funding_rates']) {
+            if (tables.includes(table))
+                counts[table] = 0;
+        }
+        let minTimeMs = null;
+        let maxTimeMs = null;
+        for (const row of series) {
+            counts[String(row.dataset)] += Number(row.count);
+            const first = Number(row.minTimeMs), last = Number(row.maxTimeMs);
+            minTimeMs = Math.min(minTimeMs ?? first, first);
+            maxTimeMs = Math.max(maxTimeMs ?? last, last);
+        }
+        return { tables, counts, minTimeMs, maxTimeMs, series, gaps };
     }
     finally {
         db.close();
