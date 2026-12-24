@@ -126,4 +126,25 @@ npm run verify:package
 
 The test suite and fixture probe run real MCP clients and real SDK HTTP requests against a loopback server. Package verification installs a tarball in a temporary project and opens an installed CLI session. To opt in to a probe against real public market endpoints over both transports, run `npm run test:live`. Each venue, market and funding result is reported individually.
 
+## Verified live output
+
+Captured 2026-12-24 with no API keys against public exchange endpoints:
+
+- `npm run test:live` — `60 passed, 0 failed (public markets)` across all 10 exchanges (`gateio`, `kucoin`, `coinbase`, `hyperliquid`, `kraken`, `htx`, `binance`, `bybit`, `okx`, `bitget`) × spot candles, perpetual candles, and funding history over both stdio and Streamable HTTP.
+- Live stdio MCP session (`export_to_sqlite` → `summarize_dataset` → `query_sqlite`):
+
+```json
+{
+  "export": {
+    "counts": { "candles": 24, "funding": 4 },
+    "funding": { "meanRate": "0.00024575", "annualizedAprPercent": "26.909625" }
+  },
+  "query": {
+    "columns": ["exchange", "market", "symbol", "rows", "min_close", "max_close"],
+    "rows": [["gateio", "spot", "BTC_USDT", 24, "46596.2", "48756.4"]],
+    "truncated": false
+  }
+}
+```
+
 [MIT license](LICENSE)
