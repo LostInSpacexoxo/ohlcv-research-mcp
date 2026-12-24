@@ -48,6 +48,7 @@
     "@types/proper-lockfile": "^4.1.4",
     "@types/sql.js": "^1.4.9",
     "axios": "1.21.1",
+    "smol-toml": "1.9.1",
     "typescript": "~5.9.3"
   }
 }

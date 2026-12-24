@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "ohlcv-research-mcp": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "github:LostInSpacexoxo/ohlcv-research-mcp",
+        "--stdio"
+      ],
+      "enabled": true
+    }
+  }
+}

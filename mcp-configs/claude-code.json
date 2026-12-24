@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "ohlcv-research-mcp": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "github:LostInSpacexoxo/ohlcv-research-mcp",
+        "--stdio"
+      ]
+    }
+  }
+}
